@@ -98,6 +98,25 @@ class DecisionTests(unittest.TestCase):
             "Please estimate a new sales performance dashboard with regional forecasts."
         ))
 
+    def test_new_location_on_picking_screen_is_not_out_of_scope(self):
+        self.assertFalse(is_out_of_scope(
+            "Stock overview shows the new location, but the picking screen still directs staff to the old bin."
+        ))
+
+    def test_physical_barcode_scanner_repair_is_out_of_scope(self):
+        self.assertTrue(is_out_of_scope(
+            "The warehouse barcode scanner has a swollen battery and needs physical repair or replacement."
+        ))
+
+    def test_physical_barcode_scanner_is_other_module(self):
+        self.assertEqual(
+            classify_module(
+                "The warehouse barcode scanner has a swollen battery and needs physical repair or replacement.",
+                "inventory", {"tickets": [], "notes": []}
+            ),
+            "other",
+        )
+
     def test_new_unconfigured_integration_is_out_of_scope(self):
         self.assertTrue(is_out_of_scope(
             "Shipment tracking connection has not been configured before."
