@@ -124,12 +124,26 @@ def _select_evidence(
         exact_code = bool(item.get("exact_code_match"))
         query_part = str(item.get("matched_query") or ticket_text)
 
-        # A strong lexical score cannot make a ticket from another known module
-        # applicable. Exact error-code matches are the only cross-module override.
+        # A strong score cannot make a ticket from another known module applicable.
+        # Exact error-code matches are the only cross-module override.
         source_module = document.get("module")
         if source_module and source_module != module and not exact_code:
             continue
-        if not exact_code and _issue_alignment(query_part, document) < 2:
+
+        alignment = _issue_alignment(query_part, document)
+        semantic_score = float(item.get("semantic_score", 0.0))
+        minimum_alignment = 3 if not source_module else 2
+        semantic_threshold = 0.82 if not source_module else 0.76
+        lexical_support = (
+            alignment >= minimum_alignment
+            and score >= (0.70 if is_clear else 0.60)
+        )
+        semantic_support = (
+            source_module == module
+            and semantic_score >= semantic_threshold
+            and score >= 0.52
+        )
+        if not exact_code and not lexical_support and not semantic_support:
             continue
         if _source_conflicts_with_ticket(ticket_text, document):
             continue
@@ -237,6 +251,20 @@ class TicketAssistant:
         is_clear, missing = clarity_signals(ticket_text)
         module = classify_module(ticket_text, ticket.get("module"), retrieval)
         requires_developer, developer_source = needs_developer(ticket_text, retrieval)
+
+        # A technical symptom can justify escalation without proving which
+        # historical developer fix applies. Never reuse a weak or cross-module
+        # developer incident as the private fix for the current ticket.
+        if developer_source and not developer_source.get("exact_code_match"):
+            source_document = developer_source["document"]
+            source_module = source_document.get("module")
+            source_alignment = _issue_alignment(ticket_text, source_document)
+            source_semantic = float(developer_source.get("semantic_score", 0.0))
+            if (
+                (source_module and source_module != module)
+                or (source_alignment < 2 and source_semantic < 0.80)
+            ):
+                developer_source = None
 
         ticket_evidence, note_evidence = _select_evidence(
             ticket_text, module, retrieval, is_clear
@@ -388,7 +416,7 @@ class TicketAssistant:
                 "input_tokens": 0,
                 "output_tokens": 0,
                 "cost_usd": 0.0,
-                "model": "deterministic-bm25-chartrigram",
+                "model": self.retriever.model_name,
             },
         }
 
