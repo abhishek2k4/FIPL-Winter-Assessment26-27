@@ -1,6 +1,6 @@
 import unittest
 
-from solution.decisions import classify_module, is_out_of_scope
+from solution.decisions import classify_module, is_out_of_scope, needs_developer
 from solution.knowledge_base import split_private_solution
 from solution.metrics import f1_score
 from solution.pipeline import TicketAssistant, fallback_prediction
@@ -99,7 +99,7 @@ class PrivacyTests(unittest.TestCase):
                             "resolution_steps": ["PRIVATE BACKEND CHANGE"],
                             "error_codes": [],
                         },
-                        "score": 0.30,
+                        "score": 0.99,
                         "exact_code_match": False,
                     }],
                     "notes": [],
@@ -119,6 +119,137 @@ class PrivacyTests(unittest.TestCase):
             "PRIVATE BACKEND CHANGE",
             " ".join(prediction["solution"]["steps"]),
         )
+
+
+class EvidenceQualityTests(unittest.TestCase):
+    def test_generic_high_similarity_developer_ticket_does_not_escalate(self):
+        document = {
+            "id": "T-10001",
+            "source_type": "ticket",
+            "module": "finance",
+            "resolved_by_role": "developer",
+            "root_cause": "A background process stopped.",
+            "public_text": "Ask support to review the affected payment.",
+            "private_text": "Apply a private backend patch.",
+            "resolution_steps": ["PRIVATE BACKEND CHANGE"],
+            "error_codes": [],
+        }
+        routed, source = needs_developer(
+            "Payment needs review. Please check the affected record.",
+            {"tickets": [{"document": document, "score": 0.99, "exact_code_match": False}], "notes": []},
+        )
+        self.assertFalse(routed)
+        self.assertIsNone(source)
+
+    def test_duplicate_slow_order_save_is_technical(self):
+        document = {
+            "id": "T-10043",
+            "source_type": "ticket",
+            "resolved_by_role": "developer",
+            "root_cause": "A timed-out order save was processed twice.",
+            "private_text": "Apply the approved repair.",
+        }
+        routed, source = needs_developer(
+            "One click gives two order numbers after a slow save.",
+            {"tickets": [{"document": document, "score": 0.78, "exact_code_match": False}], "notes": []},
+        )
+        self.assertTrue(routed)
+        self.assertEqual(source["document"]["id"], "T-10043")
+
+    def test_module_note_action_is_used_as_public_guidance(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [],
+                    "notes": [{
+                        "document": {
+                            "id": "MOD-FINANCE",
+                            "source_type": "module_note",
+                            "module": "finance",
+                            "text": "Cash book misses cancelled payments: turn on Show cancelled for review; they do not count as paid money.",
+                        },
+                        "score": 0.80,
+                        "exact_code_match": False,
+                    }],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90002",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-002",
+            "module": "finance",
+            "subject": "Need to see voided payments",
+            "description": "Cash book shows paid items but we need cancelled payments for review.",
+        })
+        self.assertIn("Show cancelled", prediction["solution"]["summary"])
+        self.assertTrue(any("Show cancelled" in step for step in prediction["solution"]["steps"]))
+        self.assertTrue(any(citation["id"] == "MOD-FINANCE" for citation in prediction["citations"]))
+
+    def test_unmatched_issue_does_not_use_nearby_unrelated_fix(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [{
+                        "document": {
+                            "id": "T-10031",
+                            "source_type": "ticket",
+                            "module": "finance",
+                            "resolved_by_role": "functional",
+                            "public_text": "A supplier bill could not save because an abandoned draft held its reference.",
+                            "private_text": "",
+                            "resolution_steps": ["Cancel the old draft and retry."],
+                            "error_codes": ["FIN-AP-409"],
+                        },
+                        "score": 0.6912,
+                        "exact_code_match": False,
+                    }],
+                    "notes": [],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90003",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-003",
+            "module": "finance",
+            "subject": "Statement leaves out a bill",
+            "description": "FIN-STMT-733: customer statement misses one posted bill.",
+        })
+        self.assertEqual(prediction["citations"], [])
+        self.assertIn("does not contain a verified fix", prediction["solution"]["summary"])
+
+    def test_unrelated_note_is_not_presented_as_a_fix(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [],
+                    "notes": [{
+                        "document": {
+                            "id": "MOD-HR_PAYROLL",
+                            "source_type": "module_note",
+                            "module": "hr_payroll",
+                            "text": "Bank file has no payment day: payroll admin enters Pay date on the approved run.",
+                        },
+                        "score": 0.6729,
+                        "exact_code_match": False,
+                    }],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90004",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-004",
+            "module": "hr_payroll",
+            "subject": "Half day lost",
+            "description": "Cancelled half-day leave reduces the balance by another half day. No attendance or pay run yet.",
+        })
+        self.assertEqual(prediction["citations"], [])
+        self.assertIn("does not contain a verified fix", prediction["solution"]["summary"])
 
 
 if __name__ == "__main__":

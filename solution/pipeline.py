@@ -10,6 +10,110 @@ from .retrieval import HybridRetriever
 from .privacy import sanitize_public
 
 
+
+_NOTE_GENERIC_TERMS = {
+    "the", "and", "for", "from", "with", "this", "that", "there", "their",
+    "have", "has", "had", "was", "were", "are", "is", "does", "did", "not",
+    "but", "you", "your", "they", "them", "then", "than", "into", "onto",
+    "before", "after", "again", "only", "once", "please", "need", "show",
+    "help", "support", "team", "record", "records", "data", "file", "files",
+    "day", "date", "pay", "run", "order", "bill", "payment", "customer",
+    "supplier", "item", "store", "bank", "page", "screen", "number", "amount",
+    "report", "upload", "preview", "one", "two", "same", "right", "wrong",
+}
+_NOTE_SYNONYMS = {
+    "voided": "cancelled",
+    "void": "cancelled",
+    "canceled": "cancelled",
+    "surplus": "extra",
+    "refuses": "refuse",
+    "refused": "refuse",
+    "refusing": "refuse",
+    "blank": "empty",
+    "slip": "payslip",
+    "client": "customer",
+    "doubled": "duplicate",
+    "twice": "duplicate",
+}
+
+
+def _key_terms(value: str) -> set[str]:
+    normalized = re.sub(r"\buse[- ]by\b", "expiry", value.lower())
+    terms = set()
+    for word in re.findall(r"[a-z0-9]+", normalized):
+        word = _NOTE_SYNONYMS.get(word, word)
+        if word.endswith("ies") and len(word) > 4:
+            word = word[:-3] + "y"
+        elif word.endswith("s") and len(word) > 4 and not word.endswith("ss"):
+            word = word[:-1]
+        if len(word) > 2 and word not in _NOTE_GENERIC_TERMS:
+            terms.add(word)
+    return terms
+
+
+def _note_matches_issue(note: dict[str, Any], ticket_text: str) -> bool:
+    """Use module-note bullets only when their issue label shares a distinct term."""
+    value = str(note.get("text") or "")
+    if ":" not in value:
+        return False
+    label = value.split(":", 1)[0]
+    return bool(_key_terms(label).intersection(_key_terms(ticket_text)))
+
+
+def _select_evidence(
+    ticket_text: str,
+    module: str,
+    retrieval: dict[str, list[dict[str, Any]]],
+    is_clear: bool,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    tickets = []
+    returning_surplus = bool(re.search(
+        r"\b(?:return|send back|sent away|refus\w*|do not accept|won't accept)\b"
+        r".{0,55}\b(?:extra|surplus|goods|quantity|units?)\b|"
+        r"\bno change to (?:the )?(?:agreed )?order\b",
+        ticket_text, re.I,
+    ))
+    for item in retrieval.get("tickets", []):
+        document = item["document"]
+        score = float(item.get("score", 0.0))
+        exact_code = bool(item.get("exact_code_match"))
+        if returning_surplus:
+            source_text = " ".join([
+                str(document.get("text") or ""),
+                str(document.get("public_text") or ""),
+            ])
+            supports_return = bool(re.search(
+                r"\b(return|send back|sent away|refus\w*|record only the accepted)\b",
+                source_text, re.I,
+            ))
+            if not supports_return:
+                continue
+        if exact_code or score >= (0.60 if not is_clear else 0.70):
+            tickets.append(item)
+
+    notes = []
+    for item in retrieval.get("notes", []):
+        document = item["document"]
+        score = float(item.get("score", 0.0))
+        if document.get("module") != module:
+            continue
+        if is_clear:
+            if score >= 0.60 and _note_matches_issue(document, ticket_text):
+                notes.append(item)
+        elif score >= 0.50:
+            # On unclear tickets, cite relevant module context without presenting
+            # a note as a verified fix before the missing details are supplied.
+            notes.append(item)
+
+    tickets.sort(key=lambda item: (item["score"], item.get("exact_code_match", False)), reverse=True)
+    notes.sort(key=lambda item: item["score"], reverse=True)
+    return tickets[:3], notes[:3]
+
+
+def _note_action(note: dict[str, Any]) -> str:
+    value = str(note.get("text") or "")
+    return value.split(":", 1)[1].strip() if ":" in value else ""
+
 def _safe_steps(values: list[str], fallback: str) -> list[str]:
     safe = []
     for value in values:
@@ -69,27 +173,29 @@ class TicketAssistant:
         module = classify_module(ticket_text, ticket.get("module"), retrieval)
         requires_developer, developer_source = needs_developer(ticket_text, retrieval)
 
+        ticket_evidence, note_evidence = _select_evidence(
+            ticket_text, module, retrieval, is_clear
+        )
+
         citations = []
-        for item in retrieval["tickets"][:3] + retrieval["notes"][:3]:
+        for item in ticket_evidence:
             document = item["document"]
             citations.append({
-                "source_type": document["source_type"],
+                "source_type": "ticket",
                 "id": document["id"],
                 "relevance": round(float(item["score"]), 4),
                 "quote": None,
             })
-        similar_ids = [
-            item["document"]["id"]
-            for item in retrieval["tickets"]
-            if item["score"] >= 0.18
-        ][:5]
+        for item in note_evidence:
+            document = item["document"]
+            citations.append({
+                "source_type": "module_note",
+                "id": document["id"],
+                "relevance": round(float(item["score"]), 4),
+                "quote": None,
+            })
 
-        top_source = None
-        candidates = retrieval["tickets"] + retrieval["notes"]
-        if candidates:
-            top_source = max(candidates, key=lambda item: item["score"])
-            if top_source["score"] < 0.18:
-                top_source = None
+        similar_ids = [item["document"]["id"] for item in ticket_evidence]
 
         if not in_scope:
             visibility = "manual"
@@ -104,39 +210,69 @@ class TicketAssistant:
                 request = "Please provide " + " and ".join(missing) + "."
                 summary = "More information is needed before a reliable fix can be recommended."
                 steps = [request]
-            elif top_source is None:
+            elif not ticket_evidence and not note_evidence:
                 summary = "The ticket describes an ERP support issue, but the available knowledge base does not contain a verified fix."
                 steps = ["Ask the relevant functional team to investigate and confirm the correct next step; do not change records based on an unverified guess."]
             else:
-                document = top_source["document"]
-                public = str(document.get("public_text") or "").strip()
-                summary = public or "A similar issue was found in the knowledge base; review the cited source before applying a change."
+                summary_parts = []
+                step_parts = []
+                for item in ticket_evidence:
+                    document = item["document"]
+                    public = str(document.get("public_text") or "").strip()
+                    if public:
+                        summary_parts.append(public)
+                    if document.get("resolved_by_role") == "developer":
+                        # Never expose resolution_steps from a developer-resolved source.
+                        continue
+                    step_parts.extend(_safe_steps(
+                        document.get("resolution_steps") or [],
+                        "Ask the relevant functional team to verify the public guidance before applying it.",
+                    ))
+                note_steps = [_note_action(item["document"]) for item in note_evidence]
+                note_steps = [value for value in note_steps if value]
+                summary_parts.extend(note_steps)
                 if requires_developer:
-                    summary = "This issue has been referred to the technical team. " + summary
+                    summary = "This issue has been referred to the technical team."
+                    if summary_parts:
+                        summary += " " + " ".join(summary_parts)
+                    steps = [
+                        "The technical team will investigate. Do not repeat transactions or make system-level changes until the review is complete."
+                    ]
+                    steps.extend(note_steps)
+                else:
+                    summary = " ".join(summary_parts) or (
+                        "A related knowledge-base note was found; ask the functional team to verify it against the current record."
+                    )
+                    steps = step_parts + note_steps
+                    if not steps:
+                        steps = ["Ask the relevant functional team to verify the evidence against the current record before applying a change."]
+
+                # Preserve order while removing duplicate and empty steps.
+                deduplicated = []
+                seen = set()
+                for step in steps:
+                    cleaned = str(step).strip()
+                    key = cleaned.casefold()
+                    if cleaned and key not in seen:
+                        seen.add(key)
+                        deduplicated.append(sanitize_public(
+                            cleaned,
+                            "Ask the functional team to verify this step before proceeding.",
+                        ))
+                steps = deduplicated[:6]
                 summary = sanitize_public(
                     summary,
                     "This issue has been referred to the technical team for investigation."
                     if requires_developer else
                     "A similar issue was found; ask the functional team to verify the correct action.",
                 )
-                if requires_developer:
-                    steps = ["The technical team will investigate. Do not repeat transactions or make system-level changes until the review is complete."]
-                elif document.get("resolved_by_role") == "developer":
-                    # Historical developer tickets can contain private instructions in
-                    # resolution_steps even when the public summary is safe. Never expose them.
-                    steps = ["Ask the functional team to review the public guidance and route technical symptoms to a developer."]
-                else:
-                    steps = _safe_steps(
-                        document.get("resolution_steps") or [],
-                        "Ask the relevant functional team to verify the steps against the current record before applying them.",
-                    )
-                    steps = [sanitize_public(step, "Ask the functional team to verify this step before proceeding.") for step in steps]
+
             if not is_clear:
                 reason = "The ticket appears to be a standard ERP issue, but essential diagnostic information is missing."
-            elif top_source is None:
+            elif not ticket_evidence and not note_evidence:
                 reason = "The issue is in scope, but no sufficiently relevant documented source was found."
             else:
-                reason = "A related historical ticket or module note provides evidence for this classification."
+                reason = "Relevant historical or module-note evidence supports the proposed guidance."
 
             solution = {
                 "summary": summary,
@@ -145,7 +281,7 @@ class TicketAssistant:
             }
 
         max_score = max(
-            [item["score"] for item in retrieval["tickets"] + retrieval["notes"]],
+            [item["score"] for item in ticket_evidence + note_evidence],
             default=0.0,
         )
         confidence = 0.2 if not in_scope else min(
@@ -153,7 +289,7 @@ class TicketAssistant:
             0.35 + 0.45 * max_score + (0.1 if developer_source and developer_source.get("exact_code_match") else 0.0)
             - (0.15 if not is_clear else 0.0),
         )
-        if in_scope and top_source is None:
+        if in_scope and not ticket_evidence and not note_evidence:
             confidence = min(confidence, 0.4)
         latency_ms = (time.perf_counter() - started) * 1000
 

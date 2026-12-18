@@ -113,22 +113,30 @@ def needs_developer(
     text: str,
     retrieval: dict[str, list[dict[str, Any]]],
 ) -> tuple[bool, dict[str, Any] | None]:
+    """Route only explicit technical symptoms or an exact developer-owned error code.
+
+    A high retrieval score by itself is not proof that a ticket needs a developer:
+    support and functional fixes can be very similar to unrelated developer cases.
+    """
     developer_sources = [
         item for item in retrieval.get("tickets", [])
         if item["document"].get("resolved_by_role") == "developer"
     ]
     exact_sources = [item for item in developer_sources if item.get("exact_code_match")]
     if exact_sources:
-        return True, exact_sources[0]
-    strong_sources = [item for item in developer_sources if item["score"] >= 0.38]
-    if strong_sources:
-        return True, strong_sources[0]
+        return True, max(exact_sources, key=lambda item: item["score"])
 
     technical_cues = re.search(
-        r"\b(database lock|deadlock|server crash|service stopped|worker stopped|"
-        r"process crash|stack trace|http 5\d\d|internal server error)\b",
+        r"\b(?:two|duplicate|double|twice)\b.{0,45}\b(?:orders?|drafts?|saves?|requests?|numbers?)\b|"
+        r"\b(?:orders?|drafts?|saves?|requests?)\b.{0,45}\b(?:duplicate|twice|double)\b|"
+        r"\b(?:pdf|report)\b.{0,35}\b(?:empty|blank|missing|drops?|lost)\b|"
+        r"\b(?:empty|blank)\b.{0,35}\b(?:pdf|report)\b|"
+        r"\b(?:lines?|pages?)\b.{0,35}\b(?:missing|dropped|lost)\b",
         text, re.I,
     )
-    if technical_cues:
-        return True, developer_sources[0] if developer_sources else None
-    return False, None
+    if not technical_cues:
+        return False, None
+
+    strong_sources = [item for item in developer_sources if item["score"] >= 0.40]
+    source = max(strong_sources, key=lambda item: item["score"]) if strong_sources else None
+    return True, source
