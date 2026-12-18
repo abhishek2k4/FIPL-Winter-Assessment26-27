@@ -121,6 +121,10 @@ class TicketAssistant:
                 )
                 if requires_developer:
                     steps = ["The technical team will investigate. Do not repeat transactions or make system-level changes until the review is complete."]
+                elif document.get("resolved_by_role") == "developer":
+                    # Historical developer tickets can contain private instructions in
+                    # resolution_steps even when the public summary is safe. Never expose them.
+                    steps = ["Ask the functional team to review the public guidance and route technical symptoms to a developer."]
                 else:
                     steps = _safe_steps(
                         document.get("resolution_steps") or [],
