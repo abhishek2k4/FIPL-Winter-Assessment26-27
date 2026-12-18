@@ -8,9 +8,12 @@ from typing import Any
 from .knowledge_base import CODE_MODULES, ERROR_CODE_RE
 
 OUT_OF_SCOPE_PATTERNS = [
-    r"\b(training|workshop|course|staff training)\b",
+    r"\b(training|workshop|course|staff training|coaching session|on[- ]site coaching|instructor)\b",
     r"\b(new feature|add (?:a )?feature|build (?:us )?a new|feature request)\b",
     r"\b(add|create|introduce|build)\b.{0,45}\b(birthday offers?|coupons?|new report|new feature|functionality)\b",
+    r"\b(?:new|custom)\b.{0,45}\b(?:dashboard|screen|report)\b",
+    r"\b(?:new|first)\b.{0,40}\b(?:integration|connection|connector)\b|"
+    r"\b(?:integration|connection|connector)\b.{0,55}\b(?:not configured before|has not been configured|does not exist|doesn't exist)\b",
     r"\b(software licence|software license|licence renewal|license renewal|subscription pricing|pricing quote)\b",
     r"\b(hardware repair|damaged printer|replace (?:the )?printer|laptop repair|desktop repair)\b",
 ]
@@ -82,8 +85,20 @@ def classify_module(
         return "other"
     if re.search(r"\b(use[- ]by|expiry|expired|past their use-by)\b", lowered):
         return "inventory"
+    if re.search(
+        r"\b(?:reserved|reservation)\b.{0,45}\b(?:stock|inventory|item|sku|quantity)\b|"
+        r"\b(?:stock|inventory|items?)\b.{0,45}\b(?:reserved|reservation)\b|\bsku\b",
+        lowered,
+    ):
+        return "inventory"
     if re.search(r"\b(leave|attendance|payslip|payroll|clock records|pay plan)\b", lowered):
         return "hr_payroll"
+    if re.search(
+        r"\b(?:supplier|vendor)\b.{0,65}\b(?:payment terms?|terms?|master|invoice|catalogue|catalog|import|part)\b|"
+        r"\b(?:supplier|vendor) master\b",
+        lowered,
+    ):
+        return "procurement"
     if re.search(r"\b(supplier file|supplier catalogue|purchase order|goods receipt|buyer|buying team|surplus goods)\b", lowered):
         return "procurement"
 
@@ -127,11 +142,13 @@ def needs_developer(
         return True, max(exact_sources, key=lambda item: item["score"])
 
     technical_cues = re.search(
-        r"\b(?:two|duplicate|double|twice)\b.{0,45}\b(?:orders?|drafts?|saves?|requests?|numbers?)\b|"
-        r"\b(?:orders?|drafts?|saves?|requests?)\b.{0,45}\b(?:duplicate|twice|double)\b|"
+        r"\b(?:two|duplicate|double|twice)\b.{0,55}\b(?:orders?|drafts?|saves?|requests?|numbers?|salary|payroll|postings?|ledger entries?|attendance summaries?)\b|"
+        r"\b(?:orders?|drafts?|saves?|requests?|salary|payroll|postings?|ledger entries?)\b.{0,55}\b(?:duplicate|duplicated|twice|double|doubled)\b|"
         r"\b(?:pdf|report)\b.{0,35}\b(?:empty|blank|missing|drops?|lost)\b|"
         r"\b(?:empty|blank)\b.{0,35}\b(?:pdf|report)\b|"
-        r"\b(?:lines?|pages?)\b.{0,35}\b(?:missing|dropped|lost)\b",
+        r"\b(?:lines?|pages?)\b.{0,35}\b(?:missing|dropped|lost)\b|"
+        r"\b(?:started|began|first appeared)\b.{0,40}\b(?:after|following)\b.{0,30}\b(?:deployment|release|update)\b|"
+        r"\b(?:after|following)\b.{0,30}\b(?:deployment|release|update)\b.{0,40}\b(?:started|began|regression|behavio?r changed)\b",
         text, re.I,
     )
     if not technical_cues:
