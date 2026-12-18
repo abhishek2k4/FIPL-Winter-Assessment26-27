@@ -107,7 +107,7 @@ def build_index(
     for ticket in tickets:
         public_text, private_text = split_private_solution(ticket.get("solution"))
         codes = list(ticket.get("error_codes") or [])
-        codes.extend(ERROR_CODE_RE.findall(" ".join([
+        codes.extend(match.group(0) for match in ERROR_CODE_RE.finditer(" ".join([
             str(ticket.get("subject") or ""),
             str(ticket.get("description") or ""),
             str(ticket.get("attachments_text") or ""),
