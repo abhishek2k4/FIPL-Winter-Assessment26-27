@@ -138,6 +138,49 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(routed)
         self.assertIsNone(source)
 
+    def test_similar_developer_incident_does_not_reuse_private_patch(self):
+        document = {
+            "id": "T-10049",
+            "source_type": "ticket",
+            "module": "procurement",
+            "resolved_by_role": "developer",
+            "root_cause": "The purchase PDF renderer dropped lines after an update.",
+            "public_text": "The issue was referred to the technical team.",
+            "private_text": "Apply an old version-specific PDF patch.",
+            "resolution_steps": ["Apply the old PDF patch."],
+            "error_codes": ["PRC-PDF-116"],
+        }
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = type("FakeRetriever", (), {
+            "search": lambda self, query: {
+                "tickets": [{
+                    "document": document,
+                    "score": 0.75,
+                    "semantic_score": 0.71,
+                    "exact_code_match": False,
+                    "matched_query": query,
+                }],
+                "notes": [],
+            }
+        })()
+        prediction = assistant.predict({
+            "ticket_id": "T-90100",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-100",
+            "module": "procurement",
+            "subject": "Purchase document PDF cuts off after release",
+            "description": "The three-page purchase document PDF contains only its first sheet. This began after desktop release 9.4.1. Reference PRC-DOC-772.",
+        })
+        self.assertTrue(prediction["requires_technical_team"])
+        self.assertNotIn(
+            "old version-specific PDF patch",
+            " ".join(prediction["technical_solution"]["fix_steps"]),
+        )
+        self.assertIn(
+            "reproduce",
+            " ".join(prediction["technical_solution"]["fix_steps"]).lower(),
+        )
+
 
 class PrivacyTests(unittest.TestCase):
     def test_client_never_receives_technical_solution(self):
