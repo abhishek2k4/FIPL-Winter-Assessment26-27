@@ -31,7 +31,7 @@ class KnowledgeBaseTests(unittest.TestCase):
             "issue_text": "Attendance record missing for employee",
             "text": "Attendance record missing for employee. Bank file mapping instructions.",
             "error_codes": [],
-        }])
+        }], semantic_search=False)
         results = retriever.search("bank file mapping")
         self.assertEqual(results["tickets"], [])
 
@@ -69,6 +69,55 @@ class DecisionTests(unittest.TestCase):
                             {"tickets": [], "notes": []}),
             "hr_payroll",
         )
+
+    def test_supplier_payment_terms_are_procurement(self):
+        self.assertEqual(
+            classify_module(
+                "Supplier invoice import uses the vendor's old payment terms.",
+                "sales", {"tickets": [], "notes": []}
+            ),
+            "procurement",
+        )
+
+    def test_reserved_stock_issue_is_inventory(self):
+        self.assertEqual(
+            classify_module(
+                "Inventory items reserved against customer orders become available.",
+                "sales", {"tickets": [], "notes": []}
+            ),
+            "inventory",
+        )
+
+    def test_payroll_coaching_is_out_of_scope(self):
+        self.assertTrue(is_out_of_scope(
+            "Arrange an onsite coaching session for new payroll administrators."
+        ))
+
+    def test_new_dashboard_is_out_of_scope(self):
+        self.assertTrue(is_out_of_scope(
+            "Please estimate a new sales performance dashboard with regional forecasts."
+        ))
+
+    def test_new_unconfigured_integration_is_out_of_scope(self):
+        self.assertTrue(is_out_of_scope(
+            "Shipment tracking connection has not been configured before."
+        ))
+
+    def test_duplicate_salary_postings_need_developer(self):
+        routed, source = needs_developer(
+            "A gateway retry left two duplicate salary postings in the ledger.",
+            {"tickets": [], "notes": []},
+        )
+        self.assertTrue(routed)
+        self.assertIsNone(source)
+
+    def test_regression_after_deployment_needs_developer(self):
+        routed, source = needs_developer(
+            "Inventory reservations started resetting after the latest application deployment.",
+            {"tickets": [], "notes": []},
+        )
+        self.assertTrue(routed)
+        self.assertIsNone(source)
 
 
 class PrivacyTests(unittest.TestCase):
