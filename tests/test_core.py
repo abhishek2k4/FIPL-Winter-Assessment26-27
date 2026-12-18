@@ -1,7 +1,8 @@
 import unittest
 
 from solution.decisions import classify_module, is_out_of_scope, needs_developer
-from solution.knowledge_base import split_private_solution
+from solution.knowledge_base import module_from_codes, split_private_solution
+from solution.retrieval import HybridRetriever
 from solution.metrics import f1_score
 from solution.pipeline import TicketAssistant, fallback_prediction
 from solution.privacy import render_view
@@ -19,6 +20,20 @@ class KnowledgeBaseTests(unittest.TestCase):
         public, private = split_private_solution("Use the approved screen.")
         self.assertEqual(public, "Use the approved screen.")
         self.assertEqual(private, "")
+
+    def test_procurement_error_code_overrides_wrong_portal_module(self):
+        self.assertEqual(module_from_codes(["PRC-CAT-011"]), "procurement")
+
+    def test_retrieval_does_not_match_against_old_solution_text(self):
+        retriever = HybridRetriever([{
+            "id": "T-90011",
+            "source_type": "ticket",
+            "issue_text": "Attendance record missing for employee",
+            "text": "Attendance record missing for employee. Bank file mapping instructions.",
+            "error_codes": [],
+        }])
+        results = retriever.search("bank file mapping")
+        self.assertEqual(results["tickets"], [])
 
 
 class MetricsTests(unittest.TestCase):
