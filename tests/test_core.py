@@ -4,7 +4,7 @@ from solution.decisions import classify_module, is_out_of_scope, needs_developer
 from solution.knowledge_base import module_from_codes, split_private_solution
 from solution.retrieval import HybridRetriever
 from solution.metrics import f1_score
-from solution.pipeline import TicketAssistant, fallback_prediction
+from solution.pipeline import TicketAssistant, fallback_prediction, _select_evidence
 from solution.privacy import render_view
 
 
@@ -205,6 +205,33 @@ class PrivacyTests(unittest.TestCase):
 
 
 class EvidenceQualityTests(unittest.TestCase):
+    def test_strong_same_module_semantic_match_can_pass_lexical_cutoff(self):
+        document = {
+            "id": "T-10999",
+            "source_type": "ticket",
+            "module": "finance",
+            "issue_text": "historic account reconciliation behavior",
+            "public_text": "A finance team confirmed the relevant reconciliation behavior.",
+            "resolution_steps": ["Ask finance to verify the current record before changing it."],
+            "error_codes": [],
+        }
+        selected, _ = _select_evidence(
+            "Operating account transfer posted but reserve balance remains old.",
+            "finance",
+            {
+                "tickets": [{
+                    "document": document,
+                    "score": 0.60,
+                    "semantic_score": 0.81,
+                    "exact_code_match": False,
+                    "matched_query": "Operating account transfer posted but reserve balance remains old.",
+                }],
+                "notes": [],
+            },
+            True,
+        )
+        self.assertEqual([item["document"]["id"] for item in selected], ["T-10999"])
+
     def test_cross_module_and_issue_mismatch_are_not_used_as_evidence(self):
         class FakeRetriever:
             def search(self, _query):
