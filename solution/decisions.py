@@ -11,7 +11,13 @@ OUT_OF_SCOPE_PATTERNS = [
     r"\b(training|workshop|course|staff training|coaching session|on[- ]site coaching|instructor)\b",
     r"\b(new feature|add (?:a )?feature|build (?:us )?a new|feature request)\b",
     r"\b(add|create|introduce|build)\b.{0,45}\b(birthday offers?|coupons?|new report|new feature|functionality)\b",
-    r"\b(?:new|custom)\b.{0,45}\b(?:dashboard|screen|report)\b",
+    r"\b(?:build|create|develop|design|add|introduce|want|need|request|estimate|quote)\b"
+    r".{0,45}\b(?:a\s+)?(?:new|custom)\b.{0,30}\b(?:dashboard|screen|report)\b|"
+    r"\b(?:new|custom)\s+(?:[a-z]+\s+){0,3}(?:dashboard|screen|report)\b"
+    r".{0,35}\b(?:build|create|develop|request|estimate|quote|want|need)\b",
+    r"\b(?:physical|hardware|handheld|barcode)\b.{0,55}\b(?:device|scanner|terminal)\b"
+    r".{0,90}\b(?:repair|replace|inspection|inspect|swollen|damaged|powers off)\b|"
+    r"\b(?:scanner|terminal|device)\b.{0,65}\b(?:swollen battery|battery defect|repair or replace)\b",
     r"\b(?:new|first)\b.{0,40}\b(?:integration|connection|connector)\b|"
     r"\b(?:integration|connection|connector)\b.{0,55}\b(?:not configured before|has not been configured|does not exist|doesn't exist)\b",
     r"\b(software licence|software license|licence renewal|license renewal|subscription pricing|pricing quote)\b",
@@ -80,6 +86,15 @@ def classify_module(
             return module
 
     lowered = text.lower()
+    # Physical device repair belongs outside the ERP business modules.
+    if re.search(
+        r"\b(?:physical|hardware|handheld|barcode)\b.{0,55}\b(?:device|scanner|terminal)\b"
+        r".{0,90}\b(?:repair|replace|inspection|inspect|swollen|damaged|powers off)\b|"
+        r"\b(?:scanner|terminal|device)\b.{0,65}\b(?:swollen battery|battery defect|repair or replace)\b",
+        lowered,
+    ):
+        return "other"
+
     # Strong business-process phrases disambiguate tickets with mixed module terms.
     if re.search(r"\b(workshop|training|course)\b", lowered) and portal_module not in MODULE_TERMS:
         return "other"
