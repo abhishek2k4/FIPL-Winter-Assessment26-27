@@ -49,10 +49,14 @@ def _cosine(left: Counter[str], right: Counter[str]) -> float:
 class HybridRetriever:
     def __init__(self, documents: list[dict[str, Any]]) -> None:
         self.documents = documents
-        self.tokens = [tokenize(str(doc.get("text") or "")) for doc in documents]
+        self.document_texts = [
+            str(doc.get("issue_text") or doc.get("text") or "")
+            for doc in documents
+        ]
+        self.tokens = [tokenize(value) for value in self.document_texts]
         self.lengths = [len(tokens) for tokens in self.tokens]
         self.average_length = sum(self.lengths) / max(1, len(self.lengths))
-        self.trigram_vectors = [_trigrams(str(doc.get("text") or "")) for doc in documents]
+        self.trigram_vectors = [_trigrams(value) for value in self.document_texts]
         document_frequency: Counter[str] = Counter()
         for tokens in self.tokens:
             document_frequency.update(set(tokens))
@@ -91,7 +95,7 @@ class HybridRetriever:
             }
             if not document_codes:
                 document_codes = {code.upper() for code in CODE_RE.findall(
-                    str(document.get("text") or "")
+                    self.document_texts[index]
                 )}
             exact_code = bool(query_codes.intersection(document_codes))
             score = 0.7 * bm25_scaled + 0.3 * character
@@ -108,7 +112,8 @@ class HybridRetriever:
         return cleaned[:6] or [text]
 
     def search(self, query: str, ticket_top_k: int = 5, note_top_k: int = 5) -> dict[str, list[dict[str, Any]]]:
-        queries = [query] + [part for part in self.split_queries(query) if part.lower() != query.lower()]
+        clauses = self.split_queries(query)
+        queries = clauses if len(clauses) > 1 else [query]
         best: dict[int, dict[str, Any]] = {}
         for clause in queries:
             for index, score, exact_code in self._score_query(clause):
