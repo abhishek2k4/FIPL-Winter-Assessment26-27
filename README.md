@@ -177,3 +177,59 @@ Do not add code, screenshots, notebooks or other files inside `submission/`. You
 4. **Honest reporting.** If something does not work, say so in your report. Honest engineering and clear reasoning are valued more than artificially impressive results.
 
 This assignment tests how you approach a real-world AI engineering problem. A perfect, production-ready system is not expected. We want to see whether you can break down a problem, make sensible technical decisions, build a working solution, evaluate it honestly and understand its limitations.
+
+## 8. Running the current implementation
+
+The initial implementation is a deterministic Python baseline. It uses local BM25 retrieval, character-trigram similarity, exact error-code matching and Python decision rules. It does not currently make external LLM/API calls, so an API key is not needed.
+
+**Requirements:** Python 3.10 or newer. The runtime uses the Python standard library.
+
+### Windows PowerShell setup
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### Build the knowledge index
+
+```powershell
+.\.venv\Scripts\python.exe -m solution index --tickets data/tickets/past_tickets.json
+```
+
+The index is written under `index/`, which is ignored by Git. Only the 60 historical tickets and the module notes are indexed. The practice set is not read by the indexer.
+
+### Run predictions
+
+Create a UTF-8 JSONL file with one incoming ticket object per line, then run:
+
+```powershell
+.\.venv\Scripts\python.exe -m solution predict --input my_tickets.jsonl --output predictions.jsonl
+```
+
+Every non-empty input line produces one prediction line. If an individual record fails, the command writes a manual-review fallback for that record and continues.
+
+### Evaluate the practice set
+
+```powershell
+.\.venv\Scripts\python.exe -m solution evaluate --gold data/tickets/practice_tickets.json --out submission/metrics.json
+```
+
+This runs the same prediction pipeline on the practice inputs and calculates the five official metrics. It does not add practice tickets to the knowledge index.
+
+### View a ticket
+
+```powershell
+.\.venv\Scripts\python.exe -m solution view --predictions predictions.jsonl --ticket-id T-90001 --role client
+.\.venv\Scripts\python.exe -m solution view --predictions predictions.jsonl --ticket-id T-90001 --role developer --user dev_17 --assigned-to dev_17
+```
+
+Only an explicitly assigned developer with matching, non-empty user and assignee IDs can receive the technical solution.
+
+### Run the unit tests
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Install `requirements-dev.txt` only if you prefer to use pytest. The official submission validator should be run after the final `submission/report.md` and `submission/metrics.json` have been created.
