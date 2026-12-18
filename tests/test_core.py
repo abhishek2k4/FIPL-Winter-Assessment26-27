@@ -313,5 +313,56 @@ class EvidenceQualityTests(unittest.TestCase):
         self.assertEqual(prediction["citations"], [])
 
 
+
+    def test_developer_resolved_root_cause_is_not_in_public_summary(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [{
+                        "document": {
+                            "id": "T-10032",
+                            "source_type": "ticket",
+                            "module": "finance",
+                            "resolved_by_role": "developer",
+                            "root_cause": "The report update removed its fonts.",
+                            "public_text": "The report's fonts were missing after the update.",
+                            "private_text": "restore the approved font bundle and rebuild report-font-cache.",
+                            "resolution_steps": ["Restore approved fonts"],
+                            "error_codes": ["FIN-PRINT-620"],
+                        },
+                        "score": 1.0,
+                        "exact_code_match": True,
+                    }],
+                    "notes": [{
+                        "document": {
+                            "id": "MOD-FINANCE",
+                            "source_type": "module_note",
+                            "module": "finance",
+                            "text": "Cash book misses cancelled payments: turn on Show cancelled for review; they do not count as paid money.",
+                        },
+                        "score": 0.70,
+                        "exact_code_match": False,
+                    }],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90007",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-007",
+            "module": "sales",
+            "subject": "Download and review",
+            "description": "FIN-PRINT-620 since the update: screen rows are there, PDF empty. We also need voided payments visible in the cash book.",
+        })
+        public_summary = prediction["solution"]["summary"]
+        self.assertTrue(prediction["requires_technical_team"])
+        self.assertNotIn("fonts were missing", public_summary.lower())
+        self.assertNotIn("report update removed", public_summary.lower())
+        self.assertIn("Show cancelled", public_summary)
+        self.assertIn("report-font-cache", prediction["technical_solution"]["fix_steps"][0])
+
+
+
 if __name__ == "__main__":
     unittest.main()

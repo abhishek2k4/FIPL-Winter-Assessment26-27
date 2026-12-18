@@ -229,12 +229,13 @@ class TicketAssistant:
                 step_parts = []
                 for item in ticket_evidence:
                     document = item["document"]
+                    if document.get("resolved_by_role") == "developer":
+                        # A developer incident may contain an inferred root cause in its
+                        # public_text. Keep the client handoff neutral; never reuse it.
+                        continue
                     public = str(document.get("public_text") or "").strip()
                     if public:
                         summary_parts.append(public)
-                    if document.get("resolved_by_role") == "developer":
-                        # Never expose resolution_steps from a developer-resolved source.
-                        continue
                     step_parts.extend(_safe_steps(
                         document.get("resolution_steps") or [],
                         "Ask the relevant functional team to verify the public guidance before applying it.",
