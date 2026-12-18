@@ -254,19 +254,11 @@ class TicketAssistant:
         module = classify_module(ticket_text, ticket.get("module"), retrieval)
         requires_developer, developer_source = needs_developer(ticket_text, retrieval)
 
-        # A technical symptom can justify escalation without proving which
-        # historical developer fix applies. Never reuse a weak or cross-module
-        # developer incident as the private fix for the current ticket.
+        # Similarity can justify technical escalation, but it cannot prove that
+        # a historical private patch applies to a different incident/version.
+        # Reuse developer-only repair instructions only for an exact error-code match.
         if developer_source and not developer_source.get("exact_code_match"):
-            source_document = developer_source["document"]
-            source_module = source_document.get("module")
-            source_alignment = _issue_alignment(ticket_text, source_document)
-            source_semantic = float(developer_source.get("semantic_score", 0.0))
-            if (
-                (source_module and source_module != module)
-                or (source_alignment < 2 and source_semantic < 0.80)
-            ):
-                developer_source = None
+            developer_source = None
 
         ticket_evidence, note_evidence = _select_evidence(
             ticket_text, module, retrieval, is_clear
