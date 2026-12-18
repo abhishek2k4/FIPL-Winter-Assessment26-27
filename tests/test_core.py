@@ -122,6 +122,124 @@ class PrivacyTests(unittest.TestCase):
 
 
 class EvidenceQualityTests(unittest.TestCase):
+    def test_cross_module_and_issue_mismatch_are_not_used_as_evidence(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [
+                        {
+                            "document": {
+                                "id": "T-10021",
+                                "source_type": "ticket",
+                                "module": "hr_payroll",
+                                "issue_text": "bank issue; bank details changed but payment looks wrong",
+                                "public_text": "Remake the employee bank file.",
+                                "resolution_steps": ["Rerun the employee payroll bank file."],
+                                "error_codes": [],
+                            },
+                            "score": 0.95,
+                            "exact_code_match": False,
+                            "matched_query": "Month-end transfer not reflected; bank reconciliation shows old balance",
+                        },
+                        {
+                            "document": {
+                                "id": "T-10013",
+                                "source_type": "ticket",
+                                "module": "finance",
+                                "issue_text": "Closing the month; normal month close sequencing",
+                                "public_text": "Complete the month-close sequence.",
+                                "resolution_steps": ["Wait for stock values before closing."],
+                                "error_codes": [],
+                            },
+                            "score": 0.90,
+                            "exact_code_match": False,
+                            "matched_query": "Month-end transfer not reflected; bank reconciliation shows old balance",
+                        },
+                    ],
+                    "notes": [],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90008",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-008",
+            "module": "finance",
+            "subject": "Month-end transfer not reflected",
+            "description": "Bank reconciliation still shows the old balance after an account transfer.",
+        })
+        self.assertEqual(prediction["citations"], [])
+        self.assertIn("does not contain a verified fix", prediction["solution"]["summary"])
+
+    def test_note_with_only_one_shared_issue_term_is_not_used(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [],
+                    "notes": [{
+                        "document": {
+                            "id": "MOD-SALES",
+                            "source_type": "module_note",
+                            "module": "sales",
+                            "text": "Quote copy has no named salesperson: select the agreed owner on the quote header.",
+                        },
+                        "score": 0.95,
+                        "exact_code_match": False,
+                        "matched_query": "Promotion missing from customer quote; approved discount absent",
+                    }],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90009",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-009",
+            "module": "sales",
+            "subject": "Promotion missing from customer quote",
+            "description": "The approved customer discount is absent from the quote.",
+        })
+        self.assertEqual(prediction["citations"], [])
+        self.assertIn("does not contain a verified fix", prediction["solution"]["summary"])
+
+    def test_no_draft_ticket_cannot_receive_cancelled_draft_fix(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [{
+                        "document": {
+                            "id": "T-10040",
+                            "source_type": "ticket",
+                            "module": "sales",
+                            "issue_text": "sales return credit",
+                            "root_cause": "A cancelled credit draft still held the returned goods.",
+                            "public_text": "A cancelled credit draft still held the return.",
+                            "private_text": "",
+                            "resolution_steps": ["Release the cancelled credit draft link."],
+                            "error_codes": [],
+                        },
+                        "score": 0.95,
+                        "exact_code_match": False,
+                        "matched_query": "Sales return posted; no draft involved",
+                    }],
+                    "notes": [],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90010",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-010",
+            "module": "sales",
+            "subject": "Returned sale remains in revenue summary",
+            "description": "The sales return is posted and no draft is involved.",
+        })
+        self.assertEqual(prediction["citations"], [])
+        self.assertNotIn("draft", prediction["solution"]["summary"].lower())
+        self.assertIn("does not contain a verified fix", prediction["solution"]["summary"])
+
     def test_generic_high_similarity_developer_ticket_does_not_escalate(self):
         document = {
             "id": "T-10001",
