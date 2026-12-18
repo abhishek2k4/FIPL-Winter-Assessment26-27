@@ -112,11 +112,14 @@ def build_index(
             str(ticket.get("description") or ""),
             str(ticket.get("attachments_text") or ""),
         ])))
-        module = ticket.get("module") or module_from_codes(codes)
+        # A reliable module prefix in an ERP error code overrides an inaccurate
+        # portal selection stored on the historical ticket.
+        module = module_from_codes(codes) or ticket.get("module")
         issue_parts = [
             ticket.get("subject"),
             ticket.get("description"),
             ticket.get("attachments_text"),
+            ticket.get("root_cause"),
             " ".join(str(x) for x in codes),
         ]
         issue_text = " ".join(str(x) for x in issue_parts if x).strip()
