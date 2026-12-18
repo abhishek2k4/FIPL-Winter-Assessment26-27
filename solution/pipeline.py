@@ -35,6 +35,8 @@ _NOTE_SYNONYMS = {
     "client": "customer",
     "doubled": "duplicate",
     "twice": "duplicate",
+    "print": "copy",
+    "printed": "copy",
 }
 
 
@@ -60,12 +62,47 @@ def _key_terms(value: str) -> set[str]:
 
 
 def _note_matches_issue(note: dict[str, Any], ticket_text: str) -> bool:
-    """Use module-note bullets only when their issue label shares a distinct term."""
+    """Require more than one distinctive issue term before using a module-note action."""
     value = str(note.get("text") or "")
     if ":" not in value:
         return False
     label = value.split(":", 1)[0]
-    return bool(_key_terms(label).intersection(_key_terms(ticket_text)))
+    overlap = _key_terms(label).intersection(_key_terms(ticket_text))
+    return len(overlap) >= 2
+
+
+def _issue_alignment(ticket_text: str, document: dict[str, Any]) -> int:
+    """Count distinctive terms shared with the original historical issue, not its fix."""
+    source_text = str(document.get("issue_text") or "").strip()
+    if not source_text:
+        source_text = " ".join(
+            str(document.get(key) or "")
+            for key in ("subject", "description", "attachments_text")
+        ).strip()
+    if not source_text:
+        source_text = str(document.get("text") or "")
+    return len(_key_terms(ticket_text).intersection(_key_terms(source_text)))
+
+
+def _source_conflicts_with_ticket(ticket_text: str, document: dict[str, Any]) -> bool:
+    """Reject a historical draft-based fix when the ticket explicitly rules out a draft."""
+    says_no_draft = bool(re.search(
+        r"\b(?:no|not|without|never|isn't|is not|doesn't have|do not have)\s+"
+        r"(?:any\s+)?(?:old\s+)?draft\b",
+        ticket_text,
+        re.I,
+    ))
+    if not says_no_draft:
+        return False
+    source_text = " ".join([
+        str(document.get("issue_text") or ""),
+        str(document.get("root_cause") or ""),
+        str(document.get("public_text") or ""),
+        str(document.get("private_text") or ""),
+        " ".join(str(step) for step in document.get("resolution_steps") or []),
+        str(document.get("text") or ""),
+    ])
+    return bool(re.search(r"\bdraft\b", source_text, re.I))
 
 
 def _select_evidence(
@@ -85,6 +122,18 @@ def _select_evidence(
         document = item["document"]
         score = float(item.get("score", 0.0))
         exact_code = bool(item.get("exact_code_match"))
+        query_part = str(item.get("matched_query") or ticket_text)
+
+        # A strong lexical score cannot make a ticket from another known module
+        # applicable. Exact error-code matches are the only cross-module override.
+        source_module = document.get("module")
+        if source_module and source_module != module and not exact_code:
+            continue
+        if not exact_code and _issue_alignment(query_part, document) < 2:
+            continue
+        if _source_conflicts_with_ticket(ticket_text, document):
+            continue
+
         if returning_surplus:
             source_text = " ".join([
                 str(document.get("text") or ""),
@@ -103,19 +152,27 @@ def _select_evidence(
     for item in retrieval.get("notes", []):
         document = item["document"]
         score = float(item.get("score", 0.0))
+        query_part = str(item.get("matched_query") or ticket_text)
         if document.get("module") != module:
             continue
-        if is_clear:
-            if score >= 0.60 and _note_matches_issue(document, ticket_text):
-                notes.append(item)
-        elif score >= 0.50:
-            # On unclear tickets, cite relevant module context without presenting
-            # a note as a verified fix before the missing details are supplied.
+        if not _note_matches_issue(document, query_part):
+            continue
+        if score >= (0.60 if is_clear else 0.50):
             notes.append(item)
 
     tickets.sort(key=lambda item: (item["score"], item.get("exact_code_match", False)), reverse=True)
     notes.sort(key=lambda item: item["score"], reverse=True)
-    return tickets[:3], notes[:3]
+
+    # Keep the strongest source for each independently searched clause. This prevents
+    # a single broad query from concatenating several merely similar historical fixes.
+    def one_per_clause(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        selected: dict[str, dict[str, Any]] = {}
+        for item in items:
+            clause = str(item.get("matched_query") or "__whole_ticket__")
+            selected.setdefault(clause, item)
+        return list(selected.values())[:3]
+
+    return one_per_clause(tickets), one_per_clause(notes)
 
 
 def _note_action(note: dict[str, Any]) -> str:
