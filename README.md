@@ -180,9 +180,13 @@ This assignment tests how you approach a real-world AI engineering problem. A pe
 
 ## 8. Running the current implementation
 
-The initial implementation is a deterministic Python baseline. It uses local BM25 retrieval, character-trigram similarity, exact error-code matching and Python decision rules. It does not currently make external LLM/API calls, so an API key is not needed.
+The assistant uses hybrid retrieval: BM25 keyword search, character-trigram similarity, local BGE sentence embeddings and exact error-code matching. Python decision rules handle scope, clarity, module classification and technical routing. It does not make external LLM/API calls, so no API key is needed.
 
-**Requirements:** Python 3.10 or newer. The runtime uses the Python standard library.
+**Requirements:** Python 3.10 or newer. Runtime dependencies are listed in `requirements.txt`. FastEmbed runs the embedding model locally through ONNX Runtime on CPU; it does not require PyTorch or a GPU.
+
+The first run downloads `BAAI/bge-small-en-v1.5` into `~/.cache/fastembed`. Later runs reuse the cached model. The assistant loads the model and encodes the knowledge base during startup, before per-ticket latency is measured.
+
+Semantic search can be disabled for troubleshooting with `FIPL_SEMANTIC_SEARCH=0`. The assistant then falls back to BM25, character trigrams and exact error-code matching.
 
 ### Windows PowerShell setup
 
