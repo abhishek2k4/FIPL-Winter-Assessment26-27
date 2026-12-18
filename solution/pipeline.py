@@ -230,6 +230,7 @@ class TicketAssistant:
     def __init__(self, index: dict[str, Any]) -> None:
         self.index = index
         self.retriever = HybridRetriever(index["documents"])
+        self.retriever.warmup()
 
     def predict(self, ticket: dict[str, Any]) -> dict[str, Any]:
         started = time.perf_counter()
