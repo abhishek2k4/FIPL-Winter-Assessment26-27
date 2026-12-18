@@ -1,0 +1,139 @@
+"""Small-corpus hybrid retrieval: BM25, character trigrams and exact codes."""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from typing import Any
+
+TOKEN_RE = re.compile(r"[a-z0-9]+", re.I)
+CODE_RE = re.compile(r"\b[A-Z]{2,4}-[A-Z0-9]+(?:-[A-Z0-9]+)*\b", re.I)
+SYNONYMS = {
+    "voided": "cancelled",
+    "void": "cancelled",
+    "canceled": "cancelled",
+    "slip": "payslip",
+    "surplus": "extra",
+    "twice": "duplicate",
+    "doubled": "duplicate",
+    "useby": "expiry",
+    "use": "expiry",
+}
+
+
+def tokenize(value: str) -> list[str]:
+    tokens = [token.lower() for token in TOKEN_RE.findall(value or "")]
+    expanded = list(tokens)
+    for token in tokens:
+        if token in SYNONYMS:
+            expanded.append(SYNONYMS[token])
+    return expanded
+
+
+def _trigrams(value: str) -> Counter[str]:
+    compact = " ".join(TOKEN_RE.findall(value.lower()))
+    if len(compact) < 3:
+        return Counter()
+    return Counter(compact[i : i + 3] for i in range(len(compact) - 2))
+
+
+def _cosine(left: Counter[str], right: Counter[str]) -> float:
+    if not left or not right:
+        return 0.0
+    dot = sum(count * right.get(term, 0) for term, count in left.items())
+    left_norm = math.sqrt(sum(value * value for value in left.values()))
+    right_norm = math.sqrt(sum(value * value for value in right.values()))
+    return dot / (left_norm * right_norm) if left_norm and right_norm else 0.0
+
+
+class HybridRetriever:
+    def __init__(self, documents: list[dict[str, Any]]) -> None:
+        self.documents = documents
+        self.tokens = [tokenize(str(doc.get("text") or "")) for doc in documents]
+        self.lengths = [len(tokens) for tokens in self.tokens]
+        self.average_length = sum(self.lengths) / max(1, len(self.lengths))
+        self.trigram_vectors = [_trigrams(str(doc.get("text") or "")) for doc in documents]
+        document_frequency: Counter[str] = Counter()
+        for tokens in self.tokens:
+            document_frequency.update(set(tokens))
+        count = max(1, len(documents))
+        self.idf = {
+            term: math.log(1 + (count - frequency + 0.5) / (frequency + 0.5))
+            for term, frequency in document_frequency.items()
+        }
+
+    def _bm25(self, query_tokens: list[str], index: int) -> float:
+        frequencies = Counter(self.tokens[index])
+        score = 0.0
+        k1, b = 1.5, 0.75
+        document_length = self.lengths[index]
+        for term in query_tokens:
+            frequency = frequencies.get(term, 0)
+            if not frequency:
+                continue
+            denominator = frequency + k1 * (
+                1 - b + b * document_length / max(1.0, self.average_length)
+            )
+            score += self.idf.get(term, 0.0) * frequency * (k1 + 1) / denominator
+        return score
+
+    def _score_query(self, query: str) -> list[tuple[int, float, bool]]:
+        query_tokens = tokenize(query)
+        query_trigrams = _trigrams(query)
+        query_codes = {code.upper() for code in CODE_RE.findall(query)}
+        scored: list[tuple[int, float, bool]] = []
+        for index, document in enumerate(self.documents):
+            bm25 = self._bm25(query_tokens, index)
+            bm25_scaled = bm25 / (bm25 + 4.0) if bm25 > 0 else 0.0
+            character = _cosine(query_trigrams, self.trigram_vectors[index])
+            document_codes = {
+                str(code).upper() for code in document.get("error_codes", [])
+            }
+            if not document_codes:
+                document_codes = {code.upper() for code in CODE_RE.findall(
+                    str(document.get("text") or "")
+                )}
+            exact_code = bool(query_codes.intersection(document_codes))
+            score = 0.7 * bm25_scaled + 0.3 * character
+            if exact_code:
+                score = min(1.0, score + 0.5)
+            scored.append((index, score, exact_code))
+        return scored
+
+    @staticmethod
+    def split_queries(text: str) -> list[str]:
+        """Split multi-issue tickets into sentence-level searches."""
+        parts = re.split(r"[.!?;\n]+|\b(?:and also|also)\b", text, flags=re.I)
+        cleaned = [part.strip() for part in parts if len(tokenize(part)) >= 3]
+        return cleaned[:6] or [text]
+
+    def search(self, query: str, ticket_top_k: int = 5, note_top_k: int = 5) -> dict[str, list[dict[str, Any]]]:
+        queries = [query] + [part for part in self.split_queries(query) if part.lower() != query.lower()]
+        best: dict[int, dict[str, Any]] = {}
+        for clause in queries:
+            for index, score, exact_code in self._score_query(clause):
+                if score <= 0:
+                    continue
+                existing = best.get(index)
+                if existing is None or score > existing["score"]:
+                    best[index] = {
+                        "document": self.documents[index],
+                        "score": score,
+                        "exact_code_match": exact_code,
+                        "matched_query": clause,
+                    }
+                elif exact_code:
+                    existing["exact_code_match"] = True
+
+        ranked = sorted(best.values(), key=lambda item: (
+            item["score"], item["exact_code_match"], item["document"]["id"]
+        ), reverse=True)
+        tickets = [
+            item for item in ranked
+            if item["document"]["source_type"] == "ticket" and item["score"] >= 0.12
+        ][:ticket_top_k]
+        notes = [
+            item for item in ranked
+            if item["document"]["source_type"] == "module_note" and item["score"] >= 0.12
+        ][:note_top_k]
+        return {"tickets": tickets, "notes": notes}
