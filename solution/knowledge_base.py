@@ -113,19 +113,24 @@ def build_index(
             str(ticket.get("attachments_text") or ""),
         ])))
         module = ticket.get("module") or module_from_codes(codes)
-        parts = [
+        issue_parts = [
             ticket.get("subject"),
             ticket.get("description"),
             ticket.get("attachments_text"),
+            " ".join(str(x) for x in codes),
+        ]
+        issue_text = " ".join(str(x) for x in issue_parts if x).strip()
+        parts = [
+            *issue_parts,
             ticket.get("root_cause"),
             public_text,
-            " ".join(str(x) for x in ticket.get("error_codes") or []),
             " ".join(str(x) for x in ticket.get("config_keys") or []),
         ]
         documents.append({
             "id": str(ticket["ticket_id"]),
             "source_type": "ticket",
             "module": module,
+            "issue_text": issue_text,
             "resolved_by_role": ticket.get("resolved_by_role"),
             "root_cause": str(ticket.get("root_cause") or ""),
             "public_text": public_text,
