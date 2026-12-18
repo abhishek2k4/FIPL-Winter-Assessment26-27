@@ -252,5 +252,66 @@ class EvidenceQualityTests(unittest.TestCase):
         self.assertIn("does not contain a verified fix", prediction["solution"]["summary"])
 
 
+    def test_generic_miss_word_does_not_match_unrelated_finance_note(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [],
+                    "notes": [{
+                        "document": {
+                            "id": "MOD-FINANCE",
+                            "source_type": "module_note",
+                            "module": "finance",
+                            "text": "Cash book misses cancelled payments: turn on Show cancelled for review.",
+                        },
+                        "score": 0.6045,
+                        "exact_code_match": False,
+                    }],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90005",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-005",
+            "module": "finance",
+            "subject": "Statement leaves out a bill",
+            "description": "FIN-STMT-733: customer statement misses one posted bill.",
+        })
+        self.assertEqual(prediction["citations"], [])
+        self.assertIn("does not contain a verified fix", prediction["solution"]["summary"])
+
+    def test_out_of_scope_ticket_has_no_retrieval_citations(self):
+        class FakeRetriever:
+            def search(self, _query):
+                return {
+                    "tickets": [{
+                        "document": {
+                            "id": "T-10027",
+                            "source_type": "ticket",
+                            "module": "sales",
+                            "public_text": "An existing integration was reviewed.",
+                            "resolution_steps": ["Review the existing setup."],
+                        },
+                        "score": 0.95,
+                        "exact_code_match": False,
+                    }],
+                    "notes": [],
+                }
+
+        assistant = TicketAssistant({"documents": []})
+        assistant.retriever = FakeRetriever()
+        prediction = assistant.predict({
+            "ticket_id": "T-90006",
+            "created_at": "2026-12-18T10:00:00Z",
+            "client_id": "C-006",
+            "subject": "Workshop needed",
+            "description": "We want a workshop quote for staff.",
+        })
+        self.assertFalse(prediction["solvable_by_ai"]["value"])
+        self.assertEqual(prediction["citations"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ _NOTE_GENERIC_TERMS = {
     "day", "date", "pay", "run", "order", "bill", "payment", "customer",
     "supplier", "item", "store", "bank", "page", "screen", "number", "amount",
     "report", "upload", "preview", "one", "two", "same", "right", "wrong",
+    "miss", "misses", "missing", "lost", "appear", "appears", "issue", "problem",
 }
 _NOTE_SYNONYMS = {
     "voided": "cancelled",
@@ -198,6 +199,9 @@ class TicketAssistant:
         similar_ids = [item["document"]["id"] for item in ticket_evidence]
 
         if not in_scope:
+            # Do not attach unrelated ERP retrieval results to out-of-scope requests.
+            citations = []
+            similar_ids = []
             visibility = "manual"
             solution = None
             technical = None
