@@ -4,7 +4,7 @@ from solution.decisions import classify_module, is_out_of_scope, needs_developer
 from solution.knowledge_base import module_from_codes, split_private_solution
 from solution.retrieval import HybridRetriever
 from solution.metrics import f1_score
-from solution.pipeline import TicketAssistant, fallback_prediction, _select_evidence
+from solution.pipeline import TicketAssistant, fallback_prediction, _select_evidence, _note_matches_issue, _key_terms
 from solution.privacy import render_view
 
 
@@ -248,6 +248,84 @@ class PrivacyTests(unittest.TestCase):
 
 
 class EvidenceQualityTests(unittest.TestCase):
+    def test_use_by_note_matches_beyond_use_by_wording(self):
+        note = {
+            "id": "MOD-INVENTORY",
+            "module": "inventory",
+            "text": "Item is past its use-by date: stores must follow the disposal or return process.",
+        }
+        self.assertTrue(_note_matches_issue(
+            note, "Goods are beyond their use-by day. Do not change the date."
+        ))
+
+    def test_old_and_still_are_not_distinctive_historical_match_terms(self):
+        self.assertNotIn("old", _key_terms("Rate still old on the order"))
+        self.assertNotIn("still", _key_terms("Rate still old on the order"))
+
+    def test_semantically_relevant_sales_rate_note_is_accepted(self):
+        note = {
+            "id": "MOD-SALES",
+            "source_type": "module_note",
+            "module": "sales",
+            "text": "New rate does not appear: sales admin checks price list start and end dates.",
+        }
+        selected_tickets, selected_notes = _select_evidence(
+            "Rate still old. Agreed amount is not appearing on the order; I don't know which customer list is in use.",
+            "sales",
+            {
+                "tickets": [],
+                "notes": [{
+                    "document": note,
+                    "score": 0.642,
+                    "semantic_score": 0.766,
+                    "exact_code_match": False,
+                }],
+            },
+            False,
+        )
+        self.assertEqual(selected_tickets, [])
+        self.assertEqual([x["document"]["id"] for x in selected_notes], ["MOD-SALES"])
+
+    def test_leave_attendance_phrase_matches_historical_issue_and_bank_day_note(self):
+        leave_ticket = {
+            "id": "T-10050",
+            "source_type": "ticket",
+            "module": "hr_payroll",
+            "issue_text": "attendance draft made before leave approval",
+            "public_text": "Approved leave was missing from an attendance draft.",
+            "resolution_steps": ["HR refreshes approved leave on an unapproved attendance draft."],
+            "error_codes": [],
+        }
+        bank_note = {
+            "id": "MOD-HR_PAYROLL",
+            "source_type": "module_note",
+            "module": "hr_payroll",
+            "text": "Bank file has no payment day: payroll admin enters Pay date on the approved run.",
+        }
+        selected_tickets, selected_notes = _select_evidence(
+            "Leave and bank day. Time sheet still says absent after leave was approved. Bank preview has no day for payment either. Don't have the run statuses here.",
+            "hr_payroll",
+            {
+                "tickets": [{
+                    "document": leave_ticket,
+                    "score": 0.703,
+                    "semantic_score": 0.0,
+                    "exact_code_match": False,
+                    "matched_query": "Leave and bank day. Time sheet still says absent after leave was approved",
+                }],
+                "notes": [{
+                    "document": bank_note,
+                    "score": 0.752,
+                    "semantic_score": 0.769,
+                    "exact_code_match": False,
+                    "matched_query": "Bank preview has no day for payment either",
+                }],
+            },
+            False,
+        )
+        self.assertEqual([x["document"]["id"] for x in selected_tickets], ["T-10050"])
+        self.assertEqual([x["document"]["id"] for x in selected_notes], ["MOD-HR_PAYROLL"])
+
     def test_strong_same_module_semantic_match_can_pass_lexical_cutoff(self):
         document = {
             "id": "T-10999",
