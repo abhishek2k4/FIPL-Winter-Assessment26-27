@@ -159,8 +159,9 @@ def _select_evidence(
             ))
             if not supports_return:
                 continue
-        if exact_code or score >= (0.60 if not is_clear else 0.70):
-            tickets.append(item)
+        # The evidence has already passed one of the explicit support gates above.
+        # Do not apply the lexical score threshold again to semantic-only matches.
+        tickets.append(item)
 
     notes = []
     for item in retrieval.get("notes", []):
