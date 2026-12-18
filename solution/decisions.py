@@ -10,6 +10,7 @@ from .knowledge_base import CODE_MODULES, ERROR_CODE_RE
 OUT_OF_SCOPE_PATTERNS = [
     r"\b(training|workshop|course|staff training)\b",
     r"\b(new feature|add (?:a )?feature|build (?:us )?a new|feature request)\b",
+    r"\b(add|create|introduce|build)\b.{0,45}\b(birthday offers?|coupons?|new report|new feature|functionality)\b",
     r"\b(software licence|software license|licence renewal|license renewal|subscription pricing|pricing quote)\b",
     r"\b(hardware repair|damaged printer|replace (?:the )?printer|laptop repair|desktop repair)\b",
 ]
@@ -28,7 +29,7 @@ CLARITY_PATTERNS = [
 MODULE_TERMS = {
     "finance": {
         "bank", "payment", "cashbook", "cash", "statement", "petty", "voucher",
-        "supplier", "bill", "invoice", "expense", "reconciliation", "balance",
+        "bill", "invoice", "expense", "reconciliation", "balance",
     },
     "inventory": {
         "stock", "inventory", "serial", "shelf", "count", "warehouse", "expiry",
@@ -75,7 +76,18 @@ def classify_module(
         if module:
             return module
 
-    words = set(re.findall(r"[a-z0-9]+", text.lower()))
+    lowered = text.lower()
+    # Strong business-process phrases disambiguate tickets with mixed module terms.
+    if re.search(r"\b(workshop|training|course)\b", lowered) and portal_module not in MODULE_TERMS:
+        return "other"
+    if re.search(r"\b(use[- ]by|expiry|expired|past their use-by)\b", lowered):
+        return "inventory"
+    if re.search(r"\b(leave|attendance|payslip|payroll|clock records|pay plan)\b", lowered):
+        return "hr_payroll"
+    if re.search(r"\b(supplier file|supplier catalogue|purchase order|goods receipt|buyer|buying team|surplus goods)\b", lowered):
+        return "procurement"
+
+    words = set(re.findall(r"[a-z0-9]+", lowered))
     scores: Counter[str] = Counter()
     for module, terms in MODULE_TERMS.items():
         scores[module] += len(words.intersection(terms))
