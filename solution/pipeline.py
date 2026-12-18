@@ -21,6 +21,7 @@ _NOTE_GENERIC_TERMS = {
     "supplier", "item", "store", "bank", "page", "screen", "number", "amount",
     "report", "upload", "preview", "one", "two", "same", "right", "wrong",
     "miss", "misses", "missing", "lost", "appear", "appears", "issue", "problem",
+    "old", "still",
 }
 _NOTE_SYNONYMS = {
     "voided": "cancelled",
@@ -41,7 +42,12 @@ _NOTE_SYNONYMS = {
 
 
 def _key_terms(value: str) -> set[str]:
-    normalized = re.sub(r"\buse[- ]by\b", "expiry", value.lower())
+    normalized = value.lower()
+    # Normalize common ERP wording variants before token overlap checks.
+    normalized = re.sub(r"\buse[- ]by\b", "expiry", normalized)
+    normalized = re.sub(r"\btime\s*sheet(s)?\b", "attendance", normalized)
+    normalized = re.sub(r"\b(?:absent|absence)\b", "attendance", normalized)
+    normalized = re.sub(r"\b(?:approved|approving|approve)\b", "approval", normalized)
     terms = set()
     for raw_word in re.findall(r"[a-z0-9]+", normalized):
         # Remove generic terms before stemming. Otherwise words such as
@@ -62,11 +68,19 @@ def _key_terms(value: str) -> set[str]:
 
 
 def _note_matches_issue(note: dict[str, Any], ticket_text: str) -> bool:
-    """Require more than one distinctive issue term before using a module-note action."""
+    """Match distinctive note labels, including a few unambiguous ERP concepts."""
     value = str(note.get("text") or "")
     if ":" not in value:
         return False
     label = value.split(":", 1)[0]
+
+    # "Past/beyond the use-by day" and "past its use-by date" describe the
+    # same inventory-control issue; the phrase itself is sufficiently specific.
+    expiry_note = bool(re.search(r"\b(?:use[- ]by|expiry|expired)\b", label, re.I))
+    expiry_ticket = bool(re.search(r"\b(?:use[- ]by|expiry|expired)\b", ticket_text, re.I))
+    if expiry_note and expiry_ticket:
+        return True
+
     overlap = _key_terms(label).intersection(_key_terms(ticket_text))
     return len(overlap) >= 2
 
@@ -170,7 +184,12 @@ def _select_evidence(
         query_part = str(item.get("matched_query") or ticket_text)
         if document.get("module") != module:
             continue
-        if not _note_matches_issue(document, query_part):
+        if ":" not in str(document.get("text") or ""):
+            continue
+        semantic_score = float(item.get("semantic_score", 0.0))
+        lexical_support = _note_matches_issue(document, query_part)
+        semantic_support = semantic_score >= 0.75 and score >= 0.60
+        if not lexical_support and not semantic_support:
             continue
         if score >= (0.60 if is_clear else 0.50):
             notes.append(item)
