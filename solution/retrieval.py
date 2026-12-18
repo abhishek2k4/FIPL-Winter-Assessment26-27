@@ -98,6 +98,10 @@ class HybridRetriever:
             return f"bm25-chartrigram-{EMBEDDING_MODEL}"
         return "bm25-chartrigram"
 
+    def warmup(self) -> None:
+        """Load the local model and encode documents before ticket processing."""
+        self._ensure_semantic()
+
     def _ensure_semantic(self) -> None:
         if (
             not self.semantic_requested
