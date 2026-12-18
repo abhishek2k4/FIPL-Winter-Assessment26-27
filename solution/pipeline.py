@@ -417,7 +417,7 @@ class TicketAssistant:
                 "input_tokens": 0,
                 "output_tokens": 0,
                 "cost_usd": 0.0,
-                "model": self.retriever.model_name,
+                "model": getattr(self.retriever, "model_name", "custom-retriever"),
             },
         }
 
