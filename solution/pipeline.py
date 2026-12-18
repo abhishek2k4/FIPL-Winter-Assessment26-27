@@ -41,8 +41,15 @@ _NOTE_SYNONYMS = {
 def _key_terms(value: str) -> set[str]:
     normalized = re.sub(r"\buse[- ]by\b", "expiry", value.lower())
     terms = set()
-    for word in re.findall(r"[a-z0-9]+", normalized):
-        word = _NOTE_SYNONYMS.get(word, word)
+    for raw_word in re.findall(r"[a-z0-9]+", normalized):
+        # Remove generic terms before stemming. Otherwise words such as
+        # "misses" become the artificial token "misse" and falsely match
+        # an unrelated module-note label.
+        if raw_word in _NOTE_GENERIC_TERMS:
+            continue
+        word = _NOTE_SYNONYMS.get(raw_word, raw_word)
+        if word in _NOTE_GENERIC_TERMS:
+            continue
         if word.endswith("ies") and len(word) > 4:
             word = word[:-3] + "y"
         elif word.endswith("s") and len(word) > 4 and not word.endswith("ss"):
