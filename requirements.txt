@@ -1,0 +1,2 @@
+# Local ONNX sentence embeddings for semantic retrieval (CPU; no API key).
+fastembed>=0.10,<0.11
