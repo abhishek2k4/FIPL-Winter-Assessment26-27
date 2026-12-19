@@ -1,4 +1,9 @@
+import argparse
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from solution.decisions import classify_module, is_out_of_scope, needs_developer
 from solution.knowledge_base import module_from_codes, split_private_solution
@@ -6,6 +11,51 @@ from solution.retrieval import HybridRetriever
 from solution.metrics import f1_score
 from solution.pipeline import TicketAssistant, fallback_prediction, _select_evidence, _note_matches_issue, _key_terms
 from solution.privacy import render_view
+from solution.cli import command_predict
+
+
+class CliInputTests(unittest.TestCase):
+    def test_predict_accepts_utf8_bom_and_falls_back_only_for_bad_line(self):
+        class FakeAssistant:
+            def predict(self, ticket):
+                return {"ticket_id": ticket["ticket_id"], "processed": True}
+
+        valid_ticket = {
+            "ticket_id": "T-90001",
+            "created_at": "2026-12-19T10:00:00Z",
+            "client_id": "C-001",
+            "subject": "Test ticket",
+            "description": "Sample test issue",
+        }
+        valid_line = json.dumps(valid_ticket).encode("utf-8")
+
+        with tempfile.TemporaryDirectory() as temp:
+            input_path = Path(temp) / "input.jsonl"
+            output_path = Path(temp) / "output.jsonl"
+            input_path.write_bytes(
+                b"\xef\xbb\xbf" + valid_line + b"\n" +
+                b"this is deliberately invalid JSON\n"
+            )
+            args = argparse.Namespace(
+                input=str(input_path),
+                output=str(output_path),
+                index="unused-index.json",
+            )
+
+            with patch("solution.cli._load_assistant", return_value=FakeAssistant()):
+                command_predict(args)
+
+            records = [
+                json.loads(line)
+                for line in output_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["ticket_id"], "T-90001")
+        self.assertTrue(records[0]["processed"])
+        self.assertEqual(records[1]["ticket_id"], "INVALID-LINE-00002")
+        self.assertEqual(records[1]["visibility"], "manual")
 
 
 class KnowledgeBaseTests(unittest.TestCase):
