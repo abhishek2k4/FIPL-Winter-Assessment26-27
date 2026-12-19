@@ -49,7 +49,7 @@ def command_predict(args: argparse.Namespace) -> int:
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     written = 0
-    with Path(args.input).open("r", encoding="utf-8") as source, output.open(
+    with Path(args.input).open("r", encoding="utf-8-sig") as source, output.open(
         "w", encoding="utf-8"
     ) as target:
         for line_number, line in enumerate(source, start=1):
@@ -74,7 +74,7 @@ def command_predict(args: argparse.Namespace) -> int:
 
 
 def command_evaluate(args: argparse.Namespace) -> int:
-    gold_items = json.loads(Path(args.gold).read_text(encoding="utf-8"))
+    gold_items = json.loads(Path(args.gold).read_text(encoding="utf-8-sig"))
     if not isinstance(gold_items, list):
         raise ValueError("Gold evaluation file must contain a JSON list.")
     assistant = _load_assistant(Path(args.index))
@@ -99,7 +99,7 @@ def command_evaluate(args: argparse.Namespace) -> int:
 
 def command_view(args: argparse.Namespace) -> int:
     prediction = None
-    with Path(args.predictions).open("r", encoding="utf-8") as source:
+    with Path(args.predictions).open("r", encoding="utf-8-sig") as source:
         for line in source:
             if not line.strip():
                 continue
