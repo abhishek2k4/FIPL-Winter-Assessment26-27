@@ -19,6 +19,25 @@ DEFAULT_MODULES = ROOT / "data" / "modules"
 DEFAULT_INDEX = ROOT / "index" / "knowledge_base.json"
 
 
+def _detect_text_encoding(path: Path) -> str:
+    """Detect common JSON encodings produced by Windows shells.
+
+    UTF-8 with or without a BOM is the default. PowerShell 5.1 redirection
+    commonly writes UTF-16 LE with a BOM; UTF-16 byte patterns are also
+    recognised when a BOM is absent.
+    """
+    with path.open("rb") as source:
+        prefix = source.read(4)
+
+    if prefix.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
+    if len(prefix) >= 2 and prefix[1] == 0 and prefix[0] != 0:
+        return "utf-16-le"
+    if len(prefix) >= 2 and prefix[0] == 0 and prefix[1] != 0:
+        return "utf-16-be"
+    return "utf-8-sig"
+
+
 def _load_assistant(index_path: Path) -> TicketAssistant:
     if not index_path.exists():
         index = build_index(DEFAULT_TICKETS, DEFAULT_MODULES)
@@ -49,7 +68,7 @@ def command_predict(args: argparse.Namespace) -> int:
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     written = 0
-    with Path(args.input).open("r", encoding="utf-8-sig") as source, output.open(
+    with Path(args.input).open("r", encoding=_detect_text_encoding(Path(args.input))) as source, output.open(
         "w", encoding="utf-8"
     ) as target:
         for line_number, line in enumerate(source, start=1):
@@ -74,7 +93,8 @@ def command_predict(args: argparse.Namespace) -> int:
 
 
 def command_evaluate(args: argparse.Namespace) -> int:
-    gold_items = json.loads(Path(args.gold).read_text(encoding="utf-8-sig"))
+    gold_path = Path(args.gold)
+    gold_items = json.loads(gold_path.read_text(encoding=_detect_text_encoding(gold_path)))
     if not isinstance(gold_items, list):
         raise ValueError("Gold evaluation file must contain a JSON list.")
     assistant = _load_assistant(Path(args.index))
@@ -99,7 +119,8 @@ def command_evaluate(args: argparse.Namespace) -> int:
 
 def command_view(args: argparse.Namespace) -> int:
     prediction = None
-    with Path(args.predictions).open("r", encoding="utf-8-sig") as source:
+    predictions_path = Path(args.predictions)
+    with predictions_path.open("r", encoding=_detect_text_encoding(predictions_path)) as source:
         for line in source:
             if not line.strip():
                 continue
